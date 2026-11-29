@@ -149,3 +149,10 @@ create policy autorizados_admin on public.autorizados for all to authenticated
 -- insert into public.autorizados (email, nombre, es_admin)
 -- values ('TU_EMAIL@gmail.com', 'Franco', true)
 -- on conflict (email) do update set es_admin = true;
+
+-- ---------- Mantener el proyecto activo ----------
+-- Una tarea de GitHub (.github/workflows/mantener-activo.yml) llama a esta función
+-- cada 3 días para que Supabase no pause el proyecto por inactividad (plan gratis).
+create or replace function public.ping() returns text
+language sql stable as $$ select 'ok'::text $$;
+grant execute on function public.ping() to anon, authenticated;
