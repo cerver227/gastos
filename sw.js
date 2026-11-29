@@ -1,5 +1,5 @@
 // Permite que la app abra sin internet. Subí la versión al cambiar archivos.
-const CACHE = 'gastos-v2';
+const CACHE = 'gastos-v3';
 const FILES = ['./', './index.html', './config.js', './manifest.json', './icon.svg'];
 const CDN = 'https://cdn.jsdelivr.net/';
 
