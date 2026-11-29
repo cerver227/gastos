@@ -8,7 +8,8 @@
 <meta name="apple-mobile-web-app-title" content="Gastos">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
 <title>Mis Gastos</title>
 <style>
 :root{
@@ -232,6 +233,11 @@ nav button.on{color:var(--accent);font-weight:600}
     <h2>Gastos del mes</h2>
     <div id="a-lista"></div>
   </div>
+
+  <h2>Descargar</h2>
+  <button class="set-row" id="a-exp-mes"><span>Planilla de este mes (Excel / CSV)</span><span>⬇</span></button>
+  <button class="set-row" id="a-exp-todo"><span>Planilla con todo el historial (Excel / CSV)</span><span>⬇</span></button>
+  <p class="small muted" style="margin-top:0">Incluye a la persona elegida arriba, o a todas si elegiste "Todas las personas".</p>
 
   <h2>Quién puede usar la app</h2>
   <div class="card">
@@ -754,6 +760,37 @@ async function renderPersonas(){
   }
 }
 $('a-persona').onchange = e=>{ aPersona = e.target.value; renderPersonas(); };
+
+// Descarga para Excel con los gastos de una persona o de todas
+function csv(filas){
+  const q = v => `"${String(v??'').replace(/"/g,'""')}"`;
+  return '﻿' + filas.map(f=>f.map(q).join(';')).join('\r\n');   // ; y BOM para Excel en español
+}
+async function exportarAdmin(soloMes, boton){
+  const txt = boton.firstElementChild.textContent;
+  boton.firstElementChild.textContent = 'Preparando…';
+  try{
+    const rows = await traerTodo(()=>{
+      let q = sb.from('gastos').select('*').eq('borrado',false).order('fecha').order('creado');
+      if(soloMes) q = q.gte('fecha', aMes+'-01').lt('fecha', shiftMes(aMes,1)+'-01');
+      if(aPersona) q = q.eq('user_id', aPersona);
+      return q;
+    });
+    if(!rows.length){ toast('No hay gastos para descargar'); return; }
+    const persona = id => { const p = perfiles.find(p=>p.id===id) || {}; return [p.nombre||'', p.email||'']; };
+    const filas = [['Fecha','Persona','Email','Monto','En qué','Medio de pago','Categoría','Cuotas','Nota']]
+      .concat(rows.map(r=>[r.fecha, ...persona(r.user_id), String(Number(r.monto)).replace('.',','),
+        r.descripcion, r.medio, r.categoria, r.cuotas, r.nota]));
+    const quien = aPersona ? (persona(aPersona)[0]||'persona').replace(/[^\wÁÉÍÓÚáéíóúÑñ -]/g,'').trim().replace(/\s+/g,'-') : 'todos';
+    descargar(`gastos-${quien}-${soloMes ? aMes : 'historial'}.csv`, csv(filas), 'text/csv;charset=utf-8');
+  }catch(err){
+    console.warn(err); toast('No se pudo descargar. ¿Hay conexión?');
+  }finally{
+    boton.firstElementChild.textContent = txt;
+  }
+}
+$('a-exp-mes').onclick = e=>exportarAdmin(true, e.currentTarget);
+$('a-exp-todo').onclick = e=>exportarAdmin(false, e.currentTarget);
 $('a-prev').onclick = ()=>{ aMes=shiftMes(aMes,-1); renderPersonas(); };
 $('a-next').onclick = ()=>{ aMes=shiftMes(aMes,1); renderPersonas(); };
 $('a-add').onclick = async ()=>{
