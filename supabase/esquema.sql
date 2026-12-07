@@ -156,3 +156,9 @@ create policy autorizados_admin on public.autorizados for all to authenticated
 create or replace function public.ping() returns text
 language sql stable as $$ select 'ok'::text $$;
 grant execute on function public.ping() to anon, authenticated;
+
+-- ---------- Reintegros ----------
+-- 'gasto' (lo que pagaste) o 'reintegro' (plata que te devolvieron; resta del gasto).
+alter table public.gastos add column if not exists tipo text not null default 'gasto';
+alter table public.gastos drop constraint if exists gastos_tipo_check;
+alter table public.gastos add constraint gastos_tipo_check check (tipo in ('gasto','reintegro'));
