@@ -58,17 +58,21 @@ label.lbl{display:block;font-size:13px;color:var(--muted);margin:12px 0 4px}
 .quick::-webkit-scrollbar{display:none}
 .quick .chip{background:var(--card);border:1px solid var(--line)}
 .pending{font-size:13px;color:var(--warn);text-align:center;margin-top:10px}
-/* Gasto / Reintegro */
+/* Gasto / Reintegro / Ingreso */
 .tipo{display:flex;background:var(--chip);border-radius:12px;padding:4px;margin-bottom:12px}
 .tipo button{flex:1;padding:9px 6px;border-radius:9px;font-weight:600;color:var(--muted);font-size:15px}
 .tipo button.on{background:var(--card);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.15)}
-.tipo button.on[data-t=reintegro]{color:var(--income)}
+.tipo button.on[data-t=reintegro],.tipo button.on[data-t=ingreso]{color:var(--income)}
 .r-hint{font-size:13px;color:var(--income);margin:-4px 0 8px}
 .save.r{background:var(--income);color:var(--on-income)}
 .pos{color:var(--income)}
 
 .stat{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
 .stat b{font-size:26px;white-space:nowrap}
+.balance{border-top:1px solid var(--line);margin-top:12px;padding-top:10px;display:grid;gap:6px}
+.balance .stat b{font-size:17px}
+.balance .stat.fin b{font-size:22px}
+.neg{color:var(--danger)}
 .muted{color:var(--muted)}
 .small{font-size:13px}
 
@@ -164,6 +168,7 @@ nav button.on{color:var(--accent);font-weight:600}
     <div class="tipo" id="tipo">
       <button data-t="gasto" class="on">Gasto</button>
       <button data-t="reintegro">↩ Reintegro</button>
+      <button data-t="ingreso">+ Ingreso</button>
     </div>
     <div class="r-hint hidden" id="r-hint">Plata que te devolvieron. Se resta de tus gastos.</div>
     <div class="amount-wrap">
@@ -219,7 +224,13 @@ nav button.on{color:var(--accent);font-weight:600}
     <div class="stat"><span class="muted" id="r-total-lbl">Total del mes</span><b id="r-total"></b></div>
     <div class="small muted" id="r-desglose" style="margin-top:4px"></div>
     <div class="small muted" id="r-sub" style="margin-top:6px"></div>
+    <div class="balance hidden" id="r-balance">
+      <div class="stat"><span class="muted">Ingresos</span><b class="pos" id="r-ing"></b></div>
+      <div class="stat"><span class="muted">Gasto real</span><b id="r-gas"></b></div>
+      <div class="stat fin"><span class="muted" id="r-queda-lbl"></span><b id="r-queda"></b></div>
+    </div>
   </div>
+  <div id="r-ings-wrap" class="hidden"><h2>De dónde entró</h2><div class="card" id="r-ings"></div></div>
   <h2>Por medio de pago</h2>
   <div class="card" id="r-medios"></div>
   <h2>Por categoría</h2>
@@ -308,6 +319,7 @@ nav button.on{color:var(--accent);font-weight:600}
     <div class="tipo" id="e-tipo">
       <button data-t="gasto">Gasto</button>
       <button data-t="reintegro">↩ Reintegro</button>
+      <button data-t="ingreso">+ Ingreso</button>
     </div>
     <label class="lbl">Monto</label><input id="e-monto" inputmode="decimal">
     <label class="lbl" id="e-desc-lbl">¿En qué?</label><input id="e-desc" list="desc-list">
@@ -403,9 +415,21 @@ function parseMonto(str){
 const catIcon = n => (S.categorias.find(c=>c.n===n) || DEFAULTS.categorias.find(c=>c.n===n) || {}).i || '📦';
 // Reintegros: plata que te devolvieron; restan del gasto
 const esR = g => g.tipo==='reintegro';
-const neto = g => esR(g) ? -g.monto : g.monto;
+// Ingresos: plata que entró. No cambian el gasto; se muestran aparte y son privados (ver esquema.sql)
+const esI = g => g.tipo==='ingreso';
+const CATS_ING = [{n:'Sueldo',i:'💼'},{n:'Trabajo extra',i:'🛠️'},{n:'Ventas',i:'🏷️'},{n:'Regalo',i:'🎁'},{n:'Otros',i:'💰'}];
+const iconIng = n => (CATS_ING.find(c=>c.n===n)||{}).i || '💰';
+const sinIngresos = gs => gs.filter(g=>!esI(g));
+const sumaIngresos = gs => gs.filter(esI).reduce((a,g)=>a+g.monto,0);
+// Lo que suma al gasto: los reintegros restan y los ingresos no cuentan
+const neto = g => esI(g) ? 0 : esR(g) ? -g.monto : g.monto;
+// "+ingresos · gasto" para los encabezados de las listas
+const totales = gs => { const i = sumaIngresos(gs), hayG = sinIngresos(gs).length;
+  return [i?'+'+money(i):'', hayG||!i?money(sumaNeta(gs)):''].filter(Boolean).join(' · '); };
+const TIPO_TXT = {gasto:'Gasto', reintegro:'Reintegro', ingreso:'Ingreso'};
+const tipoTxt = t => TIPO_TXT[t] || 'Gasto';
 const sumaNeta = gs => gs.reduce((a,g)=>a+neto(g),0);
-const soloGastos = gs => gs.filter(g=>!esR(g));
+const soloGastos = gs => gs.filter(g=>!esR(g) && !esI(g));
 const SIN_CAT = 'Reintegros sin categoría';
 
 function adivinarCategoria(desc){
@@ -458,7 +482,7 @@ const toRow = g => ({
 });
 const fromRow = r => ({
   id:r.id, monto:Number(r.monto), desc:r.descripcion||'', medio:r.medio||'',
-  cat:r.categoria || (r.tipo==='reintegro' ? null : 'Otros'), tipo:r.tipo||'gasto',
+  cat:r.categoria || (r.tipo==='reintegro'||r.tipo==='ingreso' ? null : 'Otros'), tipo:r.tipo||'gasto',
   fecha:r.fecha, cuotas:r.cuotas||1, nota:r.nota||'', creado:Date.parse(r.creado), borrado:r.borrado
 });
 
@@ -534,8 +558,8 @@ function renderPending(){
   if(!NUBE || !n){ el.classList.add('hidden'); return; }
   el.classList.remove('hidden');
   el.textContent = navigator.onLine
-    ? `⏳ ${n} gasto${n===1?'':'s'} sin subir todavía${syncError?' (se reintenta solo)':''}`
-    : `📴 Sin conexión · ${n} gasto${n===1?'':'s'} guardado${n===1?'':'s'} en el celular, se suben solos`;
+    ? `⏳ ${n} movimiento${n===1?'':'s'} sin subir todavía${syncError?' (se reintenta solo)':''}`
+    : `📴 Sin conexión · ${n} movimiento${n===1?'':'s'} guardado${n===1?'':'s'} en el celular, se suben solos`;
 }
 window.addEventListener('online', sync);
 window.addEventListener('offline', renderPending);
@@ -549,21 +573,23 @@ function renderForm(){
   $('cur').textContent = S.moneda;
   if(!S.medios.includes(F.medio)) F.medio = S.medios.includes(S.ultimoMedio) ? S.ultimoMedio : S.medios[0];
   chips($('medios'), S.medios, F.medio, v=>{ F.medio=v; renderForm(); });
-  chips($('cats'), S.categorias, F.cat, v=>{ F.cat=v; F.catManual=!!v; renderForm(); }, {small:true, allowNone:true});
+  chips($('cats'), F.tipo==='ingreso'?CATS_ING:S.categorias, F.cat, v=>{ F.cat=v; F.catManual=!!v; renderForm(); }, {small:true, allowNone:true});
   $('cat-auto').textContent = (F.cat && !F.catManual) ? '· sugerida' : '';
-  const r = F.tipo==='reintegro';
+  const r = F.tipo==='reintegro', i = F.tipo==='ingreso';
   $('tipo').querySelectorAll('button').forEach(b=>b.classList.toggle('on', b.dataset.t===F.tipo));
-  $('r-hint').classList.toggle('hidden', !r);
-  $('cuotas-wrap').classList.toggle('hidden', r);
-  $('cat-lbl').textContent = r ? 'Categoría (opcional, si sabés de qué fue)' : 'Categoría';
-  $('desc').placeholder = r ? '¿De qué o de quién? (opcional)' : DESC_PH;
-  $('save').textContent = r ? 'Guardar reintegro' : SAVE_TXT;
-  $('save').classList.toggle('r', r);
+  $('r-hint').classList.toggle('hidden', !r && !i);
+  $('r-hint').textContent = i ? 'Plata que te entró. No cambia tus gastos. Elegí por dónde te llegó.' : 'Plata que te devolvieron. Se resta de tus gastos.';
+  $('cuotas-wrap').classList.toggle('hidden', r || i);
+  $('cat-lbl').textContent = r ? 'Categoría (opcional, si sabés de qué fue)' : i ? 'Categoría (opcional)' : 'Categoría';
+  $('desc').placeholder = r ? '¿De qué o de quién? (opcional)' : i ? '¿De qué? (ej: sueldo, venta)' : DESC_PH;
+  $('save').textContent = r ? 'Guardar reintegro' : i ? 'Guardar ingreso' : SAVE_TXT;
+  $('save').classList.toggle('r', r || i);
   $('save').disabled = isNaN(parseMonto($('monto').value));
 }
 const DESC_PH = $('desc').placeholder, SAVE_TXT = $('save').textContent;
 $('tipo').onclick = e=>{
   const b = e.target.closest('button'); if(!b || b.dataset.t===F.tipo) return;
+  if(F.tipo==='ingreso' || b.dataset.t==='ingreso'){ F.cat=null; F.catManual=false; }   // tienen otras categorías
   F.tipo = b.dataset.t;
   if(!F.catManual) F.cat = F.tipo==='gasto' ? adivinarCategoria($('desc').value) : null;
   renderForm(); $('monto').focus();
@@ -583,24 +609,24 @@ $('save').onclick = guardar;
 
 function guardar(){
   const monto = parseMonto($('monto').value);
-  const r = F.tipo==='reintegro';
-  if(isNaN(monto)){ $('monto').focus(); toast(r ? 'Poné cuánto te devolvieron' : 'Poné cuánto gastaste'); return; }
+  const r = F.tipo==='reintegro', i = F.tipo==='ingreso';
+  if(isNaN(monto)){ $('monto').focus(); toast(r ? 'Poné cuánto te devolvieron' : i ? 'Poné cuánto te entró' : 'Poné cuánto gastaste'); return; }
   const desc = $('desc').value.trim();
   const g = {
     id: uid(), tipo: F.tipo, monto, desc, medio: F.medio,
-    cat: r ? (F.cat||null) : (F.cat || adivinarCategoria(desc) || 'Otros'),
+    cat: r||i ? (F.cat||null) : (F.cat || adivinarCategoria(desc) || 'Otros'),
     fecha: $('fecha').value || hoyISO(),
-    cuotas: r ? 1 : (parseInt($('cuotas').value)||1),
+    cuotas: r||i ? 1 : (parseInt($('cuotas').value)||1),
     nota: $('nota').value.trim(),
     creado: Date.now()
   };
   S.gastos.push(g);
-  S.ultimoMedio = F.medio;
+  if(i) F.medio = S.ultimoMedio; else S.ultimoMedio = F.medio;   // un ingreso no cambia el medio habitual de los gastos
   cambio(g);
   $('monto').value=''; $('desc').value=''; $('cuotas').value=''; $('nota').value=''; $('fecha').value=hoyISO();
   F.cat=null; F.catManual=false; F.tipo='gasto';
   renderAll();
-  toast(r ? `Reintegro anotado: ${money(monto)}` : `Anotado ${money(monto)}`, 'Deshacer', ()=>{ g.borrado=true; cambio(g); renderAll(); });
+  toast(r||i ? `${tipoTxt(g.tipo)} anotado: ${money(monto)}` : `Anotado ${money(monto)}`, 'Deshacer', ()=>{ g.borrado=true; cambio(g); renderAll(); });
   $('monto').focus();
 }
 
@@ -626,12 +652,12 @@ function renderQuick(){
 }
 
 function itemHTML(g, {ro=false, quien=''}={}){
-  const r = esR(g);
-  const sub = [quien, r?'Reintegro':'', g.medio, r&&g.cat?g.cat:'', g.cuotas>1?`${g.cuotas} cuotas`:'', g.nota].filter(Boolean).join(' · ');
-  return `<button class="item ${ro?'ro':''} ${r?'r':''}" ${ro?'':`data-id="${g.id}"`}>
-    <span class="ico">${r?'↩️':catIcon(g.cat)}</span>
-    <span class="mid"><div class="t">${esc(g.desc||(r?'Reintegro':g.cat))}</div><div class="s">${esc(sub)}</div></span>
-    <span class="amt">${r?'−':''}${money(g.monto)}</span></button>`;
+  const r = esR(g), i = esI(g), v = r||i;
+  const sub = [quien, v?tipoTxt(g.tipo):'', g.medio, v&&g.cat?g.cat:'', g.cuotas>1?`${g.cuotas} cuotas`:'', g.nota].filter(Boolean).join(' · ');
+  return `<button class="item ${ro?'ro':''} ${v?'r':''}" ${ro?'':`data-id="${g.id}"`}>
+    <span class="ico">${r?'↩️':i?iconIng(g.cat):catIcon(g.cat)}</span>
+    <span class="mid"><div class="t">${esc(g.desc||(v?tipoTxt(g.tipo):g.cat))}</div><div class="s">${esc(sub)}</div></span>
+    <span class="amt">${r?'−':i?'+':''}${money(g.monto)}</span></button>`;
 }
 function fechaLarga(iso){
   const hoy = hoyISO();
@@ -643,18 +669,18 @@ function fechaLarga(iso){
 function listaPorDia(gastos, opts={}){
   if(!gastos.length) return '';
   const orden = [...gastos].sort((a,b)=> b.fecha.localeCompare(a.fecha) || b.creado-a.creado);
-  let html='', dia=null, buf=[], tot=0;
-  const flush=()=>{ if(dia) html += `<div class="day"><span>${fechaLarga(dia)}</span><span>${money(tot)}</span></div>`+buf.join(''); };
+  let html='', dia=null, buf=[], delDia=[];
+  const flush=()=>{ if(dia) html += `<div class="day"><span>${fechaLarga(dia)}</span><span>${totales(delDia)}</span></div>`+buf.join(''); };
   for(const g of orden){
-    if(g.fecha!==dia){ flush(); dia=g.fecha; buf=[]; tot=0; }
-    buf.push(itemHTML(g, {ro:opts.ro, quien:opts.quien?opts.quien(g):''})); tot+=neto(g);
+    if(g.fecha!==dia){ flush(); dia=g.fecha; buf=[]; delDia=[]; }
+    buf.push(itemHTML(g, {ro:opts.ro, quien:opts.quien?opts.quien(g):''})); delDia.push(g);
   }
   flush();
   return html;
 }
 function renderRecientes(){
   const mes = mesDe(hoyISO());
-  const delMes = vivos().filter(g=>mesDe(g.fecha)===mes);
+  const delMes = sinIngresos(vivos()).filter(g=>mesDe(g.fecha)===mes);
   $('mes-total').textContent = money(sumaNeta(delMes));
   const l = new Date().toLocaleDateString('es-AR',{month:'long'});
   const nG = soloGastos(delMes).length, hayR = nG<delMes.length;
@@ -671,11 +697,10 @@ function renderLista(){
   chips($('filtro-medio'), S.medios, filtroMedio, v=>{ filtroMedio=v; renderLista(); }, {small:true, allowNone:true});
   const q = norm($('buscar').value);
   const gs = vivos().filter(g=> (!filtroMedio || g.medio===filtroMedio) &&
-    (!q || norm(`${g.desc} ${g.cat||''} ${g.nota} ${g.medio} ${esR(g)?'reintegro':''}`).includes(q)));
-  const tot = sumaNeta(gs);
+    (!q || norm(`${g.desc} ${g.cat||''} ${g.nota} ${g.medio} ${esR(g)||esI(g)?g.tipo:''}`).includes(q)));
   $('lista').innerHTML = gs.length
-    ? (q||filtroMedio ? `<div class="day"><span>${gs.length} resultado${gs.length===1?'':'s'}</span><span>${money(tot)}</span></div>`:'') + listaPorDia(gs)
-    : `<div class="empty">${vivos().length?'No hay gastos que coincidan.':'Todavía no hay gastos.'}</div>`;
+    ? (q||filtroMedio ? `<div class="day"><span>${gs.length} resultado${gs.length===1?'':'s'}</span><span>${totales(gs)}</span></div>`:'') + listaPorDia(gs)
+    : `<div class="empty">${vivos().length?'No hay nada que coincida.':'Todavía no hay gastos.'}</div>`;
 }
 $('buscar').addEventListener('input', renderLista);
 
@@ -716,13 +741,23 @@ function subtitulo(gs, total, mes, totalAnterior){
 }
 function renderResumen(){
   $('m-label').textContent = labelMes(mesSel);
-  const gs = vivos().filter(g=>mesDe(g.fecha)===mesSel), sg = soloGastos(gs);
+  const todo = vivos().filter(g=>mesDe(g.fecha)===mesSel), gs = sinIngresos(todo), sg = soloGastos(gs);
   const total = sumaNeta(gs), d = desglose(gs);
   $('r-total').textContent = money(total);
   $('r-total-lbl').textContent = d ? 'Gasto real del mes' : 'Total del mes';
   $('r-desglose').textContent = d; $('r-desglose').classList.toggle('hidden', !d);
   const ant = sumaNeta(vivos().filter(g=>mesDe(g.fecha)===shiftMes(mesSel,-1)));
   $('r-sub').textContent = subtitulo(gs, total, mesSel, ant);
+  const ings = todo.filter(esI), ing = sumaIngresos(ings), queda = ing-total;
+  $('r-balance').classList.toggle('hidden', !ings.length); $('r-ings-wrap').classList.toggle('hidden', !ings.length);
+  if(ings.length){
+    $('r-ing').textContent = '+'+money(ing);
+    $('r-gas').textContent = total<0 ? '+'+money(-total) : '−'+money(total);
+    $('r-queda-lbl').textContent = queda<0 ? 'Gastaste de más' : mesSel===mesDe(hoyISO()) ? 'Te queda del mes' : 'Te quedó del mes';
+    $('r-queda').textContent = money(Math.abs(queda)); $('r-queda').className = queda<0 ? 'neg' : 'pos';
+    const porCat = {}; for(const g of ings){ const k = g.cat||'Sin categoría'; porCat[k] = (porCat[k]||0)+g.monto; }
+    barras($('r-ings'), porCat, ing, iconIng);
+  }
   const totG = sg.reduce((a,g)=>a+g.monto,0);
   barras($('r-medios'), sumarPor(sg,g=>g.medio), totG);
   barras($('r-cats'), porCategoria(gs), total, catIcon);
@@ -746,19 +781,21 @@ document.addEventListener('click', e=>{
   $('modal').classList.remove('hidden');
 });
 function renderEdit(){
-  const r = esR(E);
+  const r = esR(E), i = esI(E);
   $('e-tipo').querySelectorAll('button').forEach(b=>b.classList.toggle('on', b.dataset.t===(E.tipo||'gasto')));
-  $('e-title').textContent = r ? 'Editar reintegro' : 'Editar gasto';
-  $('e-desc-lbl').textContent = r ? '¿De qué o de quién?' : '¿En qué?';
-  $('e-medio-lbl').textContent = r ? '¿Por dónde te llegó?' : 'Medio de pago';
-  $('e-cat-lbl').textContent = r ? 'Categoría (opcional)' : 'Categoría';
-  $('e-cuotas-wrap').classList.toggle('hidden', r);
+  $('e-title').textContent = `Editar ${tipoTxt(E.tipo).toLowerCase()}`;
+  $('e-desc-lbl').textContent = r ? '¿De qué o de quién?' : i ? '¿De qué?' : '¿En qué?';
+  $('e-medio-lbl').textContent = r||i ? '¿Por dónde te llegó?' : 'Medio de pago';
+  $('e-cat-lbl').textContent = r||i ? 'Categoría (opcional)' : 'Categoría';
+  $('e-cuotas-wrap').classList.toggle('hidden', r||i);
   chips($('e-medios'), S.medios.includes(E.medio)?S.medios:[...S.medios,E.medio], E.medio, v=>{E.medio=v;renderEdit();});
-  chips($('e-cats'), S.categorias, E.cat, v=>{E.catAuto = false; E.cat = v || (r ? null : 'Otros'); renderEdit();}, {small:true, allowNone:r});
+  chips($('e-cats'), i?CATS_ING:S.categorias, E.cat, v=>{E.catAuto = false; E.cat = v || (r||i ? null : 'Otros'); renderEdit();}, {small:true, allowNone:r||i});
 }
 $('e-tipo').onclick = e=>{
   const b = e.target.closest('button'); if(!b) return;
+  const antes = esI(E);
   E.tipo = b.dataset.t;
+  if(antes!==esI(E)) [E.cat, E.catOtra] = [E.catOtra||null, E.cat];   // cada grupo tiene sus categorías; se recuerda la del otro
   if(E.tipo==='gasto' && !E.cat){ E.cat = adivinarCategoria($('e-desc').value) || 'Otros'; E.catAuto = true; }
   else if(E.tipo==='reintegro' && E.catAuto){ E.cat = null; E.catAuto = false; }
   renderEdit();
@@ -770,7 +807,7 @@ $('e-save').onclick = ()=>{
   const monto = parseMonto($('e-monto').value);
   if(isNaN(monto)){ toast('Monto inválido'); return; }
   const g = S.gastos.find(x=>x.id===E.id); if(!g) return cerrar();
-  const r = esR(E);
+  const r = esR(E) || esI(E);
   Object.assign(g,{tipo:E.tipo||'gasto', monto, desc:$('e-desc').value.trim(), medio:E.medio,
     cat: r ? (E.cat||null) : (E.cat||'Otros'), fecha:$('e-fecha').value||g.fecha,
     cuotas: r ? 1 : (parseInt($('e-cuotas').value)||1), nota:$('e-nota').value.trim()});
@@ -779,13 +816,14 @@ $('e-save').onclick = ()=>{
 $('e-del').onclick = ()=>{
   const g = S.gastos.find(x=>x.id===E.id); if(!g) return cerrar();
   g.borrado = true; cambio(g); cerrar(); renderAll();
-  toast(esR(g)?'Reintegro borrado':'Gasto borrado','Deshacer',()=>{
+  toast(`${tipoTxt(g.tipo)} borrado`,'Deshacer',()=>{
     if(!S.gastos.includes(g)) S.gastos.push(g);   // por si ya se había subido y quitado
     g.borrado = false; cambio(g); renderAll();
   });
 };
 
 /* ================= Personas (admin) ================= */
+// Los ingresos son privados: la base no se los da al admin, y acá tampoco se piden (ni los propios).
 let aMes = mesDe(hoyISO()), aPersona = '', perfiles = [];
 async function traerTodo(query){
   const out = [];
@@ -814,7 +852,7 @@ async function renderPersonas(){
 
     const inicio = aMes+'-01', fin = shiftMes(aMes,1)+'-01';
     const rows = await traerTodo(()=>{
-      let q = sb.from('gastos').select('*').eq('borrado',false).gte('fecha',inicio).lt('fecha',fin).order('fecha');
+      let q = sb.from('gastos').select('*').eq('borrado',false).neq('tipo','ingreso').gte('fecha',inicio).lt('fecha',fin).order('fecha');
       if(aPersona) q = q.eq('user_id',aPersona);
       return q;
     });
@@ -856,7 +894,7 @@ async function exportarAdmin(soloMes, boton){
   boton.firstElementChild.textContent = 'Preparando…';
   try{
     const rows = await traerTodo(()=>{
-      let q = sb.from('gastos').select('*').eq('borrado',false).order('fecha').order('creado');
+      let q = sb.from('gastos').select('*').eq('borrado',false).neq('tipo','ingreso').order('fecha').order('creado');
       if(soloMes) q = q.gte('fecha', aMes+'-01').lt('fecha', shiftMes(aMes,1)+'-01');
       if(aPersona) q = q.eq('user_id', aPersona);
       return q;
@@ -899,12 +937,12 @@ function renderAjustes(){
   $('ed-medios').innerHTML = S.medios.map((m,i)=>`<div class="list-edit"><input data-i="${i}" value="${esc(m)}"><button data-del="${i}" aria-label="Quitar">×</button></div>`).join('');
   $('ed-cats').innerHTML = S.categorias.map((c,i)=>`<div class="list-edit"><input data-i="${i}" data-f="i" value="${esc(c.i)}" style="width:60px;flex:none;text-align:center"><input data-i="${i}" data-f="n" value="${esc(c.n)}"><button data-del="${i}" aria-label="Quitar">×</button></div>`).join('');
   $('moneda').value = S.moneda;
-  $('info-count').textContent = `${vivos().length} gastos guardados.`;
+  $('info-count').textContent = `${vivos().length} movimientos guardados.`;
   if(NUBE && USER){
     const n = S.gastos.filter(g=>g.pend).length;
     $('cuenta').innerHTML = `<div class="stat"><span><b style="font-size:16px">${esc(USER.user_metadata?.full_name || USER.email)}</b><br><span class="small muted">${esc(USER.email)}</span></span>
       <button class="chip small" id="salir">Cerrar sesión</button></div>
-      <div class="small muted" style="margin-top:10px">${n ? `⏳ ${n} gasto${n===1?'':'s'} sin subir todavía` : '☁ Todo guardado en la nube'}</div>`;
+      <div class="small muted" style="margin-top:10px">${n ? `⏳ ${n} movimiento${n===1?'':'s'} sin subir todavía` : '☁ Todo guardado en la nube'}</div>`;
     $('salir').onclick = salir;
   }else{
     $('cuenta').innerHTML = `<b style="font-size:16px">Modo local</b><div class="small muted" style="margin-top:4px">Los gastos se guardan solo en este dispositivo. Hacé una copia de seguridad cada tanto.</div>`;
@@ -925,14 +963,14 @@ $('ed-medios').addEventListener('click', e=>{
 $('add-medio').onclick = ()=>{ S.medios.push('Nuevo medio'); cambioAjustes(); renderAll(); const ins=$('ed-medios').querySelectorAll('input'); ins[ins.length-1].select(); };
 $('ed-cats').addEventListener('change', e=>{
   const i=+e.target.dataset.i, f=e.target.dataset.f, val=e.target.value.trim(); if(!val) return renderAjustes();
-  if(f==='n'){ const viejo=S.categorias[i].n; S.gastos.forEach(g=>{ if(g.cat===viejo){ g.cat=val; g.pend=Date.now(); } }); }
+  if(f==='n'){ const viejo=S.categorias[i].n; S.gastos.forEach(g=>{ if(!esI(g) && g.cat===viejo){ g.cat=val; g.pend=Date.now(); } }); }
   S.categorias[i][f]=val; cambioAjustes(); renderAll();
 });
 $('ed-cats').addEventListener('click', e=>{
   if(e.target.dataset.del===undefined) return;
   const c=S.categorias[+e.target.dataset.del];
   if(c.n==='Otros') return toast('"Otros" no se puede quitar');
-  S.gastos.forEach(g=>{ if(g.cat===c.n){ g.cat = esR(g) ? null : 'Otros'; g.pend=Date.now(); } });
+  S.gastos.forEach(g=>{ if(!esI(g) && g.cat===c.n){ g.cat = esR(g) ? null : 'Otros'; g.pend=Date.now(); } });
   S.categorias.splice(+e.target.dataset.del,1); cambioAjustes(); renderAll();
 });
 $('add-cat').onclick = ()=>{ S.categorias.push({n:'Nueva categoría',i:'🏷️'}); cambioAjustes(); renderAll(); const ins=$('ed-cats').querySelectorAll('input[data-f=n]'); ins[ins.length-1].select(); };
@@ -948,7 +986,7 @@ $('exp-csv').onclick = ()=>{
   const q = v => `"${String(v??'').replace(/"/g,'""')}"`;
   const filas = [['Fecha','Tipo','Monto','En qué','Medio de pago','Categoría','Cuotas','Nota']]
     .concat(vivos().sort((a,b)=>a.fecha.localeCompare(b.fecha))
-    .map(g=>[g.fecha, esR(g)?'Reintegro':'Gasto', String(neto(g)).replace('.',','), g.desc, g.medio, g.cat||'', g.cuotas, g.nota]));
+    .map(g=>[g.fecha, tipoTxt(g.tipo), String(esI(g)?g.monto:neto(g)).replace('.',','), g.desc, g.medio, g.cat||'', g.cuotas, g.nota]));
   // ; y BOM para que Excel en español lo abra bien
   descargar(`gastos-${hoyISO()}.csv`, '﻿'+filas.map(f=>f.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
 };
@@ -961,7 +999,7 @@ $('imp-file').onchange = async e=>{
     const data = JSON.parse(await f.text());
     if(!Array.isArray(data.gastos)) throw 0;
     const n = importarGastos(data);
-    toast(`Se agregaron ${n} gastos`);
+    toast(`Se agregaron ${n} movimientos`);
   }catch(err){ toast('Ese archivo no es una copia válida'); }
   e.target.value='';
 };
@@ -1035,7 +1073,7 @@ function mostrarLogin(msg){
 
 async function salir(){
   const n = S.gastos.filter(g=>g.pend).length;
-  if(n && !confirm(`Hay ${n} gasto${n===1?'':'s'} que todavía no se subieron a la nube. Si cerrás sesión ahora se pierden. ¿Cerrar igual?`)) return;
+  if(n && !confirm(`Hay ${n} movimiento${n===1?'':'s'} que todavía no se subieron a la nube. Si cerrás sesión ahora se pierden. ¿Cerrar igual?`)) return;
   try{ localStorage.removeItem(KEY); localStorage.removeItem('gastos.ultimoUsuario'); }catch(e){}
   await sb.auth.signOut().catch(()=>{});
   location.reload();

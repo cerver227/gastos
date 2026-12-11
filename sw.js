@@ -1,5 +1,5 @@
 // Permite que la app abra sin internet. Subí la versión al cambiar archivos.
-const CACHE = 'gastos-v5';
+const CACHE = 'gastos-v6';
 const FILES = ['./', './index.html', './config.js', './manifest.json', './icon.svg',
   './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 const CDN = 'https://cdn.jsdelivr.net/';

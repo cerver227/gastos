@@ -108,12 +108,10 @@ grant select, insert, update on public.gastos, public.ajustes to authenticated;
 grant select on public.perfiles to authenticated;
 grant select, insert, update, delete on public.autorizados to authenticated;
 
--- gastos: cada uno ve y edita los suyos; el admin ve los de todos (solo lectura)
-drop policy if exists gastos_ver      on public.gastos;
+-- gastos: cada uno ve y edita los suyos. La regla para ver (gastos_ver) está al final,
+-- porque usa la columna "tipo".
 drop policy if exists gastos_crear    on public.gastos;
 drop policy if exists gastos_editar   on public.gastos;
-create policy gastos_ver on public.gastos for select to authenticated
-  using ((user_id = auth.uid() and public.es_autorizado()) or public.es_admin());
 create policy gastos_crear on public.gastos for insert to authenticated
   with check (user_id = auth.uid() and public.es_autorizado());
 create policy gastos_editar on public.gastos for update to authenticated
@@ -157,8 +155,16 @@ create or replace function public.ping() returns text
 language sql stable as $$ select 'ok'::text $$;
 grant execute on function public.ping() to anon, authenticated;
 
--- ---------- Reintegros ----------
--- 'gasto' (lo que pagaste) o 'reintegro' (plata que te devolvieron; resta del gasto).
+-- ---------- Reintegros e ingresos ----------
+-- 'gasto' (lo que pagaste), 'reintegro' (plata que te devolvieron; resta del gasto)
+-- o 'ingreso' (plata que entró; no cambia el gasto).
 alter table public.gastos add column if not exists tipo text not null default 'gasto';
 alter table public.gastos drop constraint if exists gastos_tipo_check;
-alter table public.gastos add constraint gastos_tipo_check check (tipo in ('gasto','reintegro'));
+alter table public.gastos add constraint gastos_tipo_check check (tipo in ('gasto','reintegro','ingreso'));
+
+-- Cada uno ve todo lo suyo; el admin ve gastos y reintegros de todos (solo lectura),
+-- pero NO los ingresos ajenos: esos solo se ven entrando a Supabase.
+drop policy if exists gastos_ver on public.gastos;
+create policy gastos_ver on public.gastos for select to authenticated
+  using ((user_id = auth.uid() and public.es_autorizado())
+         or (public.es_admin() and tipo <> 'ingreso'));
