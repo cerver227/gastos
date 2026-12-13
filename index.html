@@ -175,6 +175,7 @@ nav button.on{color:var(--accent);font-weight:600}
       <span id="cur">$</span>
       <input id="monto" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Monto">
     </div>
+    <div class="chips hidden" id="ing-cats"></div>
     <input id="desc" list="desc-list" autocomplete="off" placeholder="¿En qué? (ej: super, nafta, café)" aria-label="Descripción">
     <datalist id="desc-list"></datalist>
     <div class="chips" id="medios"></div>
@@ -185,8 +186,10 @@ nav button.on{color:var(--accent);font-weight:600}
         <div><label class="lbl">Fecha</label><input type="date" id="fecha"></div>
         <div id="cuotas-wrap"><label class="lbl">Cuotas</label><input id="cuotas" inputmode="numeric" placeholder="1"></div>
       </div>
+      <div id="cat-wrap">
       <label class="lbl"><span id="cat-lbl">Categoría</span> <span id="cat-auto" class="small"></span></label>
       <div class="chips" id="cats"></div>
+      </div>
       <label class="lbl">Nota</label>
       <input id="nota" placeholder="Algo más para acordarte">
     </div>
@@ -573,15 +576,17 @@ function renderForm(){
   $('cur').textContent = S.moneda;
   if(!S.medios.includes(F.medio)) F.medio = S.medios.includes(S.ultimoMedio) ? S.ultimoMedio : S.medios[0];
   chips($('medios'), S.medios, F.medio, v=>{ F.medio=v; renderForm(); });
-  chips($('cats'), F.tipo==='ingreso'?CATS_ING:S.categorias, F.cat, v=>{ F.cat=v; F.catManual=!!v; renderForm(); }, {small:true, allowNone:true});
+  chips($('ing-cats'), CATS_ING, F.cat, v=>{ F.cat=v; renderForm(); });
+  chips($('cats'), S.categorias, F.cat, v=>{ F.cat=v; F.catManual=!!v; renderForm(); }, {small:true, allowNone:true});
   $('cat-auto').textContent = (F.cat && !F.catManual) ? '· sugerida' : '';
   const r = F.tipo==='reintegro', i = F.tipo==='ingreso';
   $('tipo').querySelectorAll('button').forEach(b=>b.classList.toggle('on', b.dataset.t===F.tipo));
   $('r-hint').classList.toggle('hidden', !r && !i);
-  $('r-hint').textContent = i ? 'Plata que te entró. No cambia tus gastos. Elegí por dónde te llegó.' : 'Plata que te devolvieron. Se resta de tus gastos.';
+  $('r-hint').textContent = i ? 'Plata que te entró. No cambia tus gastos.' : 'Plata que te devolvieron. Se resta de tus gastos.';
   $('cuotas-wrap').classList.toggle('hidden', r || i);
-  $('cat-lbl').textContent = r ? 'Categoría (opcional, si sabés de qué fue)' : i ? 'Categoría (opcional)' : 'Categoría';
-  $('desc').placeholder = r ? '¿De qué o de quién? (opcional)' : i ? '¿De qué? (ej: sueldo, venta)' : DESC_PH;
+  $('ing-cats').classList.toggle('hidden', !i); $('cat-wrap').classList.toggle('hidden', i);   // en ingresos la categoría va a la vista
+  $('cat-lbl').textContent = r ? 'Categoría (opcional, si sabés de qué fue)' : 'Categoría';
+  $('desc').placeholder = r ? '¿De qué o de quién? (opcional)' : i ? 'Detalle (opcional)' : DESC_PH;
   $('save').textContent = r ? 'Guardar reintegro' : i ? 'Guardar ingreso' : SAVE_TXT;
   $('save').classList.toggle('r', r || i);
   $('save').disabled = isNaN(parseMonto($('monto').value));
@@ -590,8 +595,15 @@ const DESC_PH = $('desc').placeholder, SAVE_TXT = $('save').textContent;
 $('tipo').onclick = e=>{
   const b = e.target.closest('button'); if(!b || b.dataset.t===F.tipo) return;
   if(F.tipo==='ingreso' || b.dataset.t==='ingreso'){ F.cat=null; F.catManual=false; }   // tienen otras categorías
+  if(F.tipo==='ingreso') F.medio = F.medioAntes;
   F.tipo = b.dataset.t;
-  if(!F.catManual) F.cat = F.tipo==='gasto' ? adivinarCategoria($('desc').value) : null;
+  if(F.tipo==='ingreso'){   // casi siempre es el sueldo: ya viene marcado, con el medio del último ingreso
+    F.medioAntes = F.medio;
+    const ult = vivos().filter(esI).sort((a,b)=>b.creado-a.creado)[0];
+    if(ult && S.medios.includes(ult.medio)) F.medio = ult.medio;
+    F.cat = CATS_ING[0].n;
+  }
+  else if(!F.catManual) F.cat = F.tipo==='gasto' ? adivinarCategoria($('desc').value) : null;
   renderForm(); $('monto').focus();
 };
 $('monto').addEventListener('input', renderForm);
@@ -653,10 +665,10 @@ function renderQuick(){
 
 function itemHTML(g, {ro=false, quien=''}={}){
   const r = esR(g), i = esI(g), v = r||i;
-  const sub = [quien, v?tipoTxt(g.tipo):'', g.medio, v&&g.cat?g.cat:'', g.cuotas>1?`${g.cuotas} cuotas`:'', g.nota].filter(Boolean).join(' · ');
+  const sub = [quien, v?tipoTxt(g.tipo):'', g.medio, v&&g.cat&&!(i&&!g.desc)?g.cat:'', g.cuotas>1?`${g.cuotas} cuotas`:'', g.nota].filter(Boolean).join(' · ');
   return `<button class="item ${ro?'ro':''} ${v?'r':''}" ${ro?'':`data-id="${g.id}"`}>
     <span class="ico">${r?'↩️':i?iconIng(g.cat):catIcon(g.cat)}</span>
-    <span class="mid"><div class="t">${esc(g.desc||(v?tipoTxt(g.tipo):g.cat))}</div><div class="s">${esc(sub)}</div></span>
+    <span class="mid"><div class="t">${esc(g.desc||(r?'Reintegro':g.cat||tipoTxt(g.tipo)))}</div><div class="s">${esc(sub)}</div></span>
     <span class="amt">${r?'−':i?'+':''}${money(g.monto)}</span></button>`;
 }
 function fechaLarga(iso){
