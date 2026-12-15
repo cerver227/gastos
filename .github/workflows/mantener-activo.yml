@@ -1,10 +1,11 @@
 # Evita que Supabase (plan gratis) pause el proyecto tras 7 días sin uso.
-# Cada 3 días hace una consulta mínima a la base de datos.
+# Todos los días hace varias consultas a la base, a la autenticación y al almacenamiento.
+# (Con una sola consulta cada 3 días Supabase igual avisó que la iba a pausar.)
 name: Mantener Supabase activo
 
 on:
   schedule:
-    - cron: "17 12 */3 * *"   # cada 3 días, 09:17 hora Argentina
+    - cron: "17 12 * * *"     # todos los días, 09:17 hora Argentina
   workflow_dispatch:           # permite correrla a mano desde la pestaña Actions
 
 permissions:
@@ -24,6 +25,13 @@ jobs:
             -H "apikey: $KEY" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{}')
           echo "Respuesta: $RESP"
           test "$RESP" = '"ok"'
+          H=(-H "apikey: $KEY" -H "Authorization: Bearer $KEY")
+          for i in 1 2 3 4 5; do
+            sleep 20
+            curl -sS --fail -o /dev/null -w "ping $i: %{http_code}\n" "${H[@]}" -X POST -H "Content-Type: application/json" -d '{}' "$URL/rest/v1/rpc/ping"
+          done
+          curl -sS --fail -o /dev/null -w "auth: %{http_code}\n" "${H[@]}" "$URL/auth/v1/health"
+          curl -sS -o /dev/null -w "storage: %{http_code}\n" "${H[@]}" "$URL/storage/v1/bucket"
 
       # GitHub apaga las tareas programadas si el repositorio pasa 60 días sin cambios.
       # Si pasaron más de 45 días desde el último cambio, deja un commit vacío para evitarlo.
