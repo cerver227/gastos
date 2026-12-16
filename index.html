@@ -66,6 +66,10 @@ label.lbl{display:block;font-size:13px;color:var(--muted);margin:12px 0 4px}
 .r-hint{font-size:13px;color:var(--income);margin:-4px 0 8px}
 .save.r{background:var(--income);color:var(--on-income)}
 .pos{color:var(--income)}
+.lim-big{font-size:22px}
+.bar .fill.warn{background:var(--warn)} .bar .fill.over{background:var(--danger)}
+.over-txt{color:var(--danger)}
+.link-lim{color:var(--accent);font-size:13px;margin-top:10px;padding:0;background:none}
 
 .stat{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
 .stat b{font-size:26px;white-space:nowrap}
@@ -227,12 +231,14 @@ nav button.on{color:var(--accent);font-weight:600}
     <div class="stat"><span class="muted" id="r-total-lbl">Total del mes</span><b id="r-total"></b></div>
     <div class="small muted" id="r-desglose" style="margin-top:4px"></div>
     <div class="small muted" id="r-sub" style="margin-top:6px"></div>
+    <button class="link-lim hidden" id="r-lim-poner">+ Ponerte un límite de gasto por mes</button>
     <div class="balance hidden" id="r-balance">
       <div class="stat"><span class="muted">Ingresos</span><b class="pos" id="r-ing"></b></div>
       <div class="stat"><span class="muted">Gasto real</span><b id="r-gas"></b></div>
       <div class="stat fin"><span class="muted" id="r-queda-lbl"></span><b id="r-queda"></b></div>
     </div>
   </div>
+  <div class="card hidden" id="r-lim" style="margin-top:12px"></div>
   <div id="r-ings-wrap" class="hidden"><h2>De dónde entró</h2><div class="card" id="r-ings"></div></div>
   <h2>Por medio de pago</h2>
   <div class="card" id="r-medios"></div>
@@ -287,6 +293,9 @@ nav button.on{color:var(--accent);font-weight:600}
 <section id="v-ajustes" class="hidden">
   <h1>Ajustes</h1>
   <div class="card" id="cuenta"></div>
+  <h2>Límite de gasto por mes</h2>
+  <input id="limite" inputmode="numeric" placeholder="Sin límite" style="width:180px">
+  <p class="small muted" style="margin-top:6px">En Resumen te dice cuánto te queda para gastar en el mes. Dejalo vacío para no usarlo.</p>
   <h2>Medios de pago</h2>
   <div id="ed-medios"></div>
   <button class="chip" id="add-medio">+ Agregar medio</button>
@@ -507,7 +516,7 @@ async function sync(){
     }
     if(S.ajustesPend){
       const marca = S.ajustesPend;
-      const {error} = await sb.from('ajustes').upsert({user_id:USER.id, datos:{moneda:S.moneda, medios:S.medios, categorias:S.categorias}});
+      const {error} = await sb.from('ajustes').upsert({user_id:USER.id, datos:{moneda:S.moneda, medios:S.medios, categorias:S.categorias, limite:S.limite||0}});
       if(error) throw error;
       if(S.ajustesPend===marca) delete S.ajustesPend;
       save();
@@ -537,6 +546,7 @@ async function sync(){
         if(d.moneda) S.moneda = d.moneda;
         if(Array.isArray(d.medios) && d.medios.length) S.medios = d.medios;
         if(Array.isArray(d.categorias) && d.categorias.length) S.categorias = d.categorias;
+        if('limite' in d) S.limite = Number(d.limite)||0;
         S.ajustesAt = data.actualizado; cambios++;
       }
     }
@@ -776,7 +786,41 @@ function renderResumen(){
   const porDesc = sumarPor(sg, g=>g.desc ? g.desc.trim().toLowerCase() : '(sin descripción)');
   barras($('r-top'), Object.fromEntries(Object.entries(porDesc).sort((a,b)=>b[1]-a[1]).slice(0,5).map(([k,v])=>[cap(k),v])), totG);
   $('m-next').style.visibility = mesSel===mesDe(hoyISO()) ? 'hidden':'visible';
+  renderLimite(total);
 }
+// Límite de gasto del mes (opcional): cuánto te queda, por día, y si a este ritmo llegás
+function renderLimite(total){
+  const L = S.limite||0, el = $('r-lim'), actual = mesSel===mesDe(hoyISO());
+  el.classList.toggle('hidden', !L);
+  $('r-lim-poner').classList.toggle('hidden', !!L || !actual);
+  if(!L) return;
+  const [y,m] = mesSel.split('-').map(Number), diasMes = new Date(y,m,0).getDate();
+  const dia = actual ? new Date().getDate() : diasMes, quedanDias = diasMes - dia + 1;
+  const queda = L - total, pct = Math.max(0, total/L*100);
+  const ritmoFin = actual && dia>=5 && dia<diasMes && total>0 ? total/dia*diasMes : 0;
+  const cls = pct>100 ? 'over' : (pct>=85 || ritmoFin>L) ? 'warn' : '';
+  let titulo, sub;
+  if(actual){
+    titulo = queda>=0 ? `<span class="muted">Te quedan</span><b class="lim-big">${money(queda)}</b>`
+                      : `<span class="muted">Te pasaste por</span><b class="lim-big over-txt">${money(-queda)}</b>`;
+    sub = `Gastaste ${money(Math.max(total,0))} de ${money(L)}`;
+    if(queda>0) sub += ` · ${money(queda/quedanDias)} por día ${quedanDias===1?'hoy':`por ${quedanDias} días`}`;
+    if(queda>0 && ritmoFin){
+      const dif = L-ritmoFin;
+      sub += dif>=0 ? ` · a este ritmo te sobran ${money(dif)}` : ` · a este ritmo te pasás por ${money(-dif)}`;
+    }
+  }else{
+    titulo = queda>=0 ? `<span class="muted">Te sobraron</span><b class="lim-big pos">${money(queda)}</b>`
+                      : `<span class="muted">Te pasaste por</span><b class="lim-big over-txt">${money(-queda)}</b>`;
+    sub = `Gastaste ${money(Math.max(total,0))} de ${money(L)} (con el límite actual)`;
+  }
+  el.innerHTML = `<div class="stat">${titulo}</div>
+    <div class="bar" style="margin:8px 0 6px"><div class="track"><div class="fill ${cls}" style="width:${Math.min(100,pct).toFixed(1)}%"></div></div></div>
+    <div class="small muted">${sub}</div>`;
+}
+function irAlLimite(){ document.querySelector('nav button[data-v=ajustes]').click(); setTimeout(()=>$('limite').focus(), 50); }
+$('r-lim-poner').onclick = irAlLimite;
+$('r-lim').onclick = irAlLimite;
 $('m-prev').onclick = ()=>{ mesSel=shiftMes(mesSel,-1); renderResumen(); };
 $('m-next').onclick = ()=>{ mesSel=shiftMes(mesSel,1); renderResumen(); };
 
@@ -949,6 +993,7 @@ function renderAjustes(){
   $('ed-medios').innerHTML = S.medios.map((m,i)=>`<div class="list-edit"><input data-i="${i}" value="${esc(m)}"><button data-del="${i}" aria-label="Quitar">×</button></div>`).join('');
   $('ed-cats').innerHTML = S.categorias.map((c,i)=>`<div class="list-edit"><input data-i="${i}" data-f="i" value="${esc(c.i)}" style="width:60px;flex:none;text-align:center"><input data-i="${i}" data-f="n" value="${esc(c.n)}"><button data-del="${i}" aria-label="Quitar">×</button></div>`).join('');
   $('moneda').value = S.moneda;
+  $('limite').value = S.limite ? nf.format(S.limite) : '';
   $('info-count').textContent = `${vivos().length} movimientos guardados.`;
   if(NUBE && USER){
     const n = S.gastos.filter(g=>g.pend).length;
@@ -987,6 +1032,14 @@ $('ed-cats').addEventListener('click', e=>{
 });
 $('add-cat').onclick = ()=>{ S.categorias.push({n:'Nueva categoría',i:'🏷️'}); cambioAjustes(); renderAll(); const ins=$('ed-cats').querySelectorAll('input[data-f=n]'); ins[ins.length-1].select(); };
 $('moneda').addEventListener('change', e=>{ S.moneda=e.target.value.trim()||'$'; cambioAjustes(); renderAll(); });
+// Límite: acepta "900.000", "900000" o "900 mil"; vacío = sin límite
+$('limite').addEventListener('change', e=>{
+  const t = e.target.value.toLowerCase().replace(/\s/g,'');
+  let n = parseFloat(t.replace(/mil$|k$/,'').replace(/\./g,'').replace(',','.')) || 0;
+  if(/mil$|k$/.test(t)) n *= 1000;
+  S.limite = n > 0 ? Math.round(n) : 0;
+  cambioAjustes(); renderAll(); if(S.limite) toast('Listo: lo ves en Resumen');
+});
 
 function descargar(nombre, contenido, tipo){
   const a=document.createElement('a');
